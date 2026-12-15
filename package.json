@@ -1,0 +1,21 @@
+{
+  "name": "vortex-bot",
+  "version": "1.0.0",
+  "description": "Bot WhatsApp — assistant IA de groupe, arbitre de duels RP — un produit de STUDIO VORTEX",
+  "main": "index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.9",
+    "@hapi/boom": "^10.0.1",
+    "@upstash/redis": "^1.34.0",
+    "pino": "^9.4.0",
+    "qrcode": "^1.5.4",
+    "dotenv": "^16.4.5"
+  }
+}
