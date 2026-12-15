@@ -125,7 +125,7 @@ async function groqChat({ messages, model, maxTokens, allowTools }) {
         if (!res.ok) {
             const errText = await res.text();
             console.error("[groq] Erreur API:", res.status, errText);
-            throw new Error(`Groq ${res.status}`);
+            throw new Error(`Groq ${res.status} — ${errText.slice(0, 250)}`);
         }
 
         const data = await res.json();
@@ -163,7 +163,7 @@ async function askAI(messages, reglesContext = "") {
         return parseStickerTag(text);
     } catch (err) {
         console.error("[aiClient] Exception:", err);
-        return { text: "Désolé, je rencontre un souci technique pour répondre là 😕 (réessaie dans un instant).", emotion: null };
+        return { text: `⚠️ Souci technique : ${err.message}`, emotion: null };
     }
 }
 
