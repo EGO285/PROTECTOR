@@ -254,12 +254,23 @@ async function handleMessage(sock, msg) {
         msg.message.imageMessage?.contextInfo ||
         msg.message.videoMessage?.contextInfo;
     const mentionedJids = contextInfo?.mentionedJid || [];
-    const botNumber = sock.user.id.split(":")[0];
-    const isMentioned = mentionedJids.some((jid) => jid.startsWith(botNumber));
+    // Identifiants du bot : numéro ET lid (WhatsApp masque souvent en @lid).
+    const userPart = (j) => String(j || "").split("@")[0].split(":")[0];
+    const botNumber = userPart(sock.user?.id);
+    const botLid = userPart(sock.user?.lid);
+    const isMentioned = mentionedJids.some((jid) => {
+        const u = userPart(jid);
+        return u === botNumber || (botLid && u === botLid);
+    });
+    // On répond aussi quand quelqu'un RÉPOND à un message du bot.
+    const quotedParticipant = userPart(contextInfo?.participant);
+    const isReplyToBot = quotedParticipant &&
+        (quotedParticipant === botNumber || (botLid && quotedParticipant === botLid));
+    const triggered = isMentioned || isReplyToBot;
 
-    console.log(`[debug] botNumber=${botNumber} mentionedJids=${JSON.stringify(mentionedJids)} isMentioned=${isMentioned}`);
+    console.log(`[debug] botNumber=${botNumber} botLid=${botLid} mentionedJids=${JSON.stringify(mentionedJids)} isMentioned=${isMentioned} isReplyToBot=${isReplyToBot}`);
 
-    if (!isMentioned) return;
+    if (!triggered) return;
 
     console.log("[debug] Mention détectée, traitement du message en cours...");
 
