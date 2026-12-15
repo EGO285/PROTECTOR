@@ -15,11 +15,16 @@ module.exports = {
     PUBLIC_URL: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${process.env.PORT || 3000}`,
     ON_RENDER: !!process.env.RENDER,
 
-    // --- Anthropic (Claude) ---
-    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-    ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6",
-    ANTHROPIC_MAX_TOKENS: parseInt(process.env.ANTHROPIC_MAX_TOKENS || "1200", 10),
+    // --- Groq (cerveau IA, API compatible OpenAI) ---
+    GROQ_API_KEY: process.env.GROQ_API_KEY,
+    GROQ_MODEL: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+    GROQ_VISION_MODEL: process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct",
+    GROQ_MAX_TOKENS: parseInt(process.env.GROQ_MAX_TOKENS || "1200", 10),
+
+    // --- Tavily (recherche web) ---
+    TAVILY_API_KEY: process.env.TAVILY_API_KEY,
     WEB_SEARCH_ENABLED: (process.env.WEB_SEARCH_ENABLED || "true").toLowerCase() === "true",
+    WEB_SEARCH_MAX_RESULTS: parseInt(process.env.WEB_SEARCH_MAX_RESULTS || "5", 10),
 
     // --- Stickers contextuels ---
     STICKERS_ENABLED: (process.env.STICKERS_ENABLED || "true").toLowerCase() === "true",

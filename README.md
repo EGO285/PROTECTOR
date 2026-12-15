@@ -1,4 +1,4 @@
-# Vortex — Bot WhatsApp de groupe, propulsé par Claude
+# Vortex — Bot WhatsApp de groupe, propulsé par Groq
 
 Un produit de **STUDIO VORTEX**, créé par **EGO ATLAS**.
 
@@ -6,7 +6,7 @@ Un produit de **STUDIO VORTEX**, créé par **EGO ATLAS**.
 - 👥 Répond **uniquement dans les groupes** — aucun message privé n'est traité
 - 🏷️ Répond **uniquement quand on le tague (@)** — jamais spontanément
 - 💬 Conversation naturelle, avec un **historique par groupe** (persisté sur Upstash Redis)
-- 🌐 **Recherche web native** (Claude décide seul quand chercher — pas de clé API séparée)
+- 🌐 **Recherche web via Tavily** (l'IA décide seule quand chercher et cite ses sources)
 - ⚔️ **Arbitre les duels de RP** : envoie-lui une image des règles en le taguant avec un mot comme "retiens ces règles", il les mémorise et s'en sert ensuite pour juger les combats
 - 🖼️ Peut aussi juste répondre à une question sur n'importe quelle image, sans la mémoriser
 
@@ -17,7 +17,7 @@ Un produit de **STUDIO VORTEX**, créé par **EGO ATLAS**.
 ```bash
 npm install
 cp .env.example .env
-# édite .env et ajoute ta vraie clé ANTHROPIC_API_KEY
+# édite .env et ajoute tes clés GROQ_API_KEY et TAVILY_API_KEY
 npm start
 ```
 
@@ -95,7 +95,7 @@ git push -u origin main --force
 
 1. **New +** → **Web Service** (⚠️ pas "Background Worker" cette fois : le mode QR a besoin d'une URL publique pour afficher l'image à scanner)
 2. Connecte ton repo GitHub — Render détecte `render.yaml` automatiquement
-3. Ajoute les variables **`ANTHROPIC_API_KEY`**, **`UPSTASH_REDIS_REST_URL`**, **`UPSTASH_REDIS_REST_TOKEN`** (onglet *Environment*, jamais dans le code)
+3. Ajoute les variables **`GROQ_API_KEY`**, **`TAVILY_API_KEY`**, **`UPSTASH_REDIS_REST_URL`**, **`UPSTASH_REDIS_REST_TOKEN`** (onglet *Environment*, jamais dans le code)
 4. Optionnel : fixe **`QR_SECRET`** à une chaîne aléatoire de ton choix pour avoir un lien de scan stable à chaque redéploiement (sinon il change à chaque fois)
 5. Déploie, puis va dans l'onglet **Logs** :
    ```
@@ -127,7 +127,7 @@ vortex-bot/
 ├── src/
 │   ├── config.js              # Variables de configuration
 │   ├── redisClient.js         # Connexion Upstash Redis partagée
-│   ├── aiClient.js            # Appels à l'API Claude (texte, vision, recherche web)
+│   ├── aiClient.js            # Appels à l'API Groq (texte, vision) + recherche web Tavily
 │   ├── history.js             # Historique de conversation par groupe (Redis)
 │   └── reglesMemoire.js       # Mémoire persistante des règles de RP par groupe (Redis)
 ├── auth_info/                  # Session WhatsApp (créé automatiquement, local)
@@ -139,6 +139,6 @@ vortex-bot/
 
 ## 6. Personnalisation rapide
 - **Nom du bot** : `BOT_NAME` dans `.env`
-- **Modèle Claude** : `ANTHROPIC_MODEL` (ex: `claude-opus-4-8` pour plus de qualité)
+- **Modèle IA (Groq)** : `GROQ_MODEL` (ex: `llama-3.3-70b-versatile`), et `GROQ_VISION_MODEL` pour l'analyse d'images RP
 - **Désactiver la recherche web** : `WEB_SEARCH_ENABLED=false`
 - **Ton/personnalité** : édite `buildSystemPrompt()` dans `src/aiClient.js`

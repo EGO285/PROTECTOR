@@ -1,8 +1,11 @@
 const {
-    ANTHROPIC_API_KEY,
-    ANTHROPIC_MODEL,
-    ANTHROPIC_MAX_TOKENS,
+    GROQ_API_KEY,
+    GROQ_MODEL,
+    GROQ_VISION_MODEL,
+    GROQ_MAX_TOKENS,
+    TAVILY_API_KEY,
     WEB_SEARCH_ENABLED,
+    WEB_SEARCH_MAX_RESULTS,
     STICKERS_ENABLED,
     BOT_NAME,
     CREATOR_NAME,
@@ -10,9 +13,16 @@ const {
 } = require("./config");
 const { VALID_EMOTIONS } = require("./stickerManager");
 
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const TAVILY_URL = "https://api.tavily.com/search";
+
 function buildSystemPrompt(reglesContext) {
     const stickerInstruction = STICKERS_ENABLED
         ? `\n\nTu disposes d'un pack de stickers expressifs. Quand l'émotion de la situation s'y prête (humour, sarcasme, verdict de duel, menace, gêne, approbation), termine ta réponse par exactement UNE balise parmi : ${VALID_EMOTIONS.map((e) => `[STICKER:${e}]`).join(", ")}. Si un sticker n'apporte rien, n'ajoute aucune balise.`
+        : "";
+
+    const webInstruction = (WEB_SEARCH_ENABLED && TAVILY_API_KEY)
+        ? `\n\nTu as accès à un outil de recherche web (web_search). Utilise-le quand une question porte sur une information récente, changeante, ou que tu ne connais pas avec certitude. Appelle l'outil avec une requête claire, puis réponds en t'appuyant sur les résultats et en mentionnant brièvement ta source.`
         : "";
 
     return `Tu es ${BOT_NAME}, un assistant IA qui discute dans des groupes WhatsApp.
@@ -26,9 +36,7 @@ Tu peux utiliser des emojis avec modération.
 Un de tes rôles importants est d'ARBITRER DES DUELS DE ROLEPLAY (RP) entre les membres du groupe.
 Pour ça, le groupe te transmet parfois des images contenant les règles du RP (système de combat, points de vie, dégâts, capacités autorisées, etc.). Une fois ces règles enregistrées, tu dois t'en servir pour juger équitablement qui gagne un échange de combat RP, en analysant les actions décrites par les joueurs et en les comparant aux règles connues. Explique brièvement ton raisonnement (pourquoi tel coup passe, tel autre est bloqué, etc.) avant de donner ton verdict. Reste impartial et cohérent avec les règles enregistrées.
 
-Si tu n'as reçu aucune règle pour ce groupe et qu'on te demande d'arbitrer, dis-le clairement et demande qu'on t'envoie une image des règles (en te taguant dessus) pour que tu puisses les mémoriser.
-
-Tu as accès à une recherche web : utilise-la quand une question porte sur une information récente, changeante, ou que tu ne connais pas avec certitude. Si tu t'en sers, mentionne brièvement ta source dans ta réponse.${stickerInstruction}${reglesContext}`;
+Si tu n'as reçu aucune règle pour ce groupe et qu'on te demande d'arbitrer, dis-le clairement et demande qu'on t'envoie une image des règles (en te taguant dessus) pour que tu puisses les mémoriser.${webInstruction}${stickerInstruction}${reglesContext}`;
 }
 
 function parseStickerTag(rawText) {
@@ -41,91 +49,148 @@ function parseStickerTag(rawText) {
     };
 }
 
-async function askAI(messages, reglesContext = "") {
-    if (!ANTHROPIC_API_KEY) {
-        return { text: "⚠️ Aucune clé API Anthropic configurée (ANTHROPIC_API_KEY).", emotion: null };
-    }
-
-    const tools = WEB_SEARCH_ENABLED ? [{ type: "web_search_20250305", name: "web_search" }] : undefined;
-
+// --- Recherche web via Tavily ---
+async function tavilySearch(query) {
+    if (!TAVILY_API_KEY) return "Recherche web indisponible (aucune clé Tavily configurée).";
     try {
-        const response = await fetch("https://api.anthropic.com/v1/messages", {
+        const res = await fetch(TAVILY_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                api_key: TAVILY_API_KEY,
+                query,
+                search_depth: "basic",
+                include_answer: true,
+                max_results: WEB_SEARCH_MAX_RESULTS,
+            }),
+        });
+        if (!res.ok) {
+            const t = await res.text();
+            console.error("[tavily] erreur:", res.status, t);
+            return `La recherche web a échoué (code ${res.status}).`;
+        }
+        const data = await res.json();
+        let out = "";
+        if (data.answer) out += `Résumé: ${data.answer}\n\n`;
+        if (Array.isArray(data.results)) {
+            out += data.results
+                .slice(0, WEB_SEARCH_MAX_RESULTS)
+                .map((r, i) => `[${i + 1}] ${r.title}\n${r.url}\n${(r.content || "").slice(0, 500)}`)
+                .join("\n\n");
+        }
+        return out.trim() || "Aucun résultat pertinent.";
+    } catch (err) {
+        console.error("[tavily] exception:", err);
+        return "La recherche web a rencontré une erreur.";
+    }
+}
+
+const WEB_SEARCH_TOOL = {
+    type: "function",
+    function: {
+        name: "web_search",
+        description: "Recherche des informations récentes ou factuelles sur le web. À utiliser quand l'information peut avoir changé, est récente, ou est incertaine.",
+        parameters: {
+            type: "object",
+            properties: {
+                query: { type: "string", description: "La requête de recherche, claire et en langage naturel." },
+            },
+            required: ["query"],
+        },
+    },
+};
+
+// Appel Groq générique avec boucle d'outils (function calling).
+async function groqChat({ messages, model, maxTokens, allowTools }) {
+    const useTools = allowTools && WEB_SEARCH_ENABLED && !!TAVILY_API_KEY;
+    const convo = [...messages];
+
+    for (let step = 0; step < 4; step++) {
+        const body = {
+            model,
+            max_tokens: maxTokens,
+            messages: convo,
+            ...(useTools ? { tools: [WEB_SEARCH_TOOL], tool_choice: "auto" } : {}),
+        };
+
+        const res = await fetch(GROQ_URL, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
-                "x-api-key": ANTHROPIC_API_KEY,
-                "anthropic-version": "2023-06-01",
+                Authorization: `Bearer ${GROQ_API_KEY}`,
             },
-            body: JSON.stringify({
-                model: ANTHROPIC_MODEL,
-                max_tokens: ANTHROPIC_MAX_TOKENS,
-                system: buildSystemPrompt(reglesContext),
-                messages,
-                ...(tools ? { tools } : {}),
-            }),
+            body: JSON.stringify(body),
         });
 
-        if (!response.ok) {
-            const errText = await response.text();
-            console.error("[aiClient] Erreur API:", response.status, errText);
-            return { text: "Désolé, je rencontre un souci technique pour répondre là 😕 (réessaie dans un instant).", emotion: null };
+        if (!res.ok) {
+            const errText = await res.text();
+            console.error("[groq] Erreur API:", res.status, errText);
+            throw new Error(`Groq ${res.status}`);
         }
 
-        const data = await response.json();
-        return parseStickerTag(extraireTexte(data));
+        const data = await res.json();
+        const msg = data.choices?.[0]?.message;
+        if (!msg) throw new Error("Réponse Groq vide");
+
+        // Le modèle veut appeler un/des outils ?
+        if (msg.tool_calls && msg.tool_calls.length) {
+            convo.push(msg); // on garde l'appel d'outil dans l'historique
+            for (const call of msg.tool_calls) {
+                let result = "Outil inconnu.";
+                if (call.function?.name === "web_search") {
+                    let query = "";
+                    try { query = JSON.parse(call.function.arguments || "{}").query || ""; } catch {}
+                    console.log("[groq] web_search ->", query);
+                    result = await tavilySearch(query);
+                }
+                convo.push({ role: "tool", tool_call_id: call.id, content: result });
+            }
+            continue; // on relance Groq avec les résultats
+        }
+
+        return (msg.content || "").trim() || "Je n'ai pas pu générer de réponse.";
+    }
+    return "Je n'ai pas réussi à finaliser ma réponse après la recherche.";
+}
+
+async function askAI(messages, reglesContext = "") {
+    if (!GROQ_API_KEY) {
+        return { text: "⚠️ Aucune clé API Groq configurée (GROQ_API_KEY).", emotion: null };
+    }
+    const full = [{ role: "system", content: buildSystemPrompt(reglesContext) }, ...messages];
+    try {
+        const text = await groqChat({ messages: full, model: GROQ_MODEL, maxTokens: GROQ_MAX_TOKENS, allowTools: true });
+        return parseStickerTag(text);
     } catch (err) {
         console.error("[aiClient] Exception:", err);
-        return { text: "Une erreur est survenue en te répondant, réessaie plus tard 🙏", emotion: null };
+        return { text: "Désolé, je rencontre un souci technique pour répondre là 😕 (réessaie dans un instant).", emotion: null };
     }
 }
 
 async function analyserImage(base64Data, mediaType, instruction) {
-    if (!ANTHROPIC_API_KEY) {
-        return "⚠️ Aucune clé API Anthropic configurée (ANTHROPIC_API_KEY).";
+    if (!GROQ_API_KEY) {
+        return "⚠️ Aucune clé API Groq configurée (GROQ_API_KEY).";
     }
-
+    // Groq utilise le format OpenAI : image passée en data URL.
+    const dataUrl = `data:${mediaType};base64,${base64Data}`;
+    const messages = [
+        { role: "system", content: buildSystemPrompt("") },
+        {
+            role: "user",
+            content: [
+                { type: "text", text: instruction },
+                { type: "image_url", image_url: { url: dataUrl } },
+            ],
+        },
+    ];
     try {
-        const response = await fetch("https://api.anthropic.com/v1/messages", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "x-api-key": ANTHROPIC_API_KEY,
-                "anthropic-version": "2023-06-01",
-            },
-            body: JSON.stringify({
-                model: ANTHROPIC_MODEL,
-                max_tokens: ANTHROPIC_MAX_TOKENS,
-                system: buildSystemPrompt(""),
-                messages: [
-                    {
-                        role: "user",
-                        content: [
-                            { type: "image", source: { type: "base64", media_type: mediaType, data: base64Data } },
-                            { type: "text", text: instruction },
-                        ],
-                    },
-                ],
-            }),
-        });
-
-        if (!response.ok) {
-            const errText = await response.text();
-            console.error("[aiClient] Erreur API (vision):", response.status, errText);
-            return "Désolé, je n'arrive pas à analyser cette image là 😕";
-        }
-
-        const data = await response.json();
-        return parseStickerTag(extraireTexte(data)).text;
+        // Pas d'outils en mode vision (les modèles vision ne gèrent pas le function calling).
+        const text = await groqChat({ messages, model: GROQ_VISION_MODEL, maxTokens: GROQ_MAX_TOKENS, allowTools: false });
+        return parseStickerTag(text).text;
     } catch (err) {
         console.error("[aiClient] Exception (vision):", err);
-        return "Une erreur est survenue en analysant l'image, réessaie plus tard 🙏";
+        return "Désolé, je n'arrive pas à analyser cette image là 😕";
     }
-}
-
-function extraireTexte(data) {
-    const blocs = (data.content || []).filter((b) => b.type === "text");
-    const texte = blocs.map((b) => b.text).join("\n").trim();
-    return texte || "Je n'ai pas pu générer de réponse.";
 }
 
 module.exports = { askAI, analyserImage };
