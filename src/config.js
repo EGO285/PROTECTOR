@@ -33,7 +33,7 @@ module.exports = {
 
     // --- Stickers contextuels ---
     STICKERS_ENABLED: (process.env.STICKERS_ENABLED || "true").toLowerCase() === "true",
-    STICKER_PROBABILITY: parseFloat(process.env.STICKER_PROBABILITY || "0.65"),
+    STICKER_PROBABILITY: parseFloat(process.env.STICKER_PROBABILITY || "1"),
 
     // Nombre de messages conservés dans l'historique courant par groupe
     HISTORY_LIMIT: parseInt(process.env.HISTORY_LIMIT || "30", 10),

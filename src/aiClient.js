@@ -18,7 +18,7 @@ const TAVILY_URL = "https://api.tavily.com/search";
 
 function buildSystemPrompt(reglesContext) {
     const stickerInstruction = STICKERS_ENABLED
-        ? `\n\nTu disposes d'un pack de stickers expressifs. Quand l'émotion de la situation s'y prête (humour, sarcasme, verdict de duel, menace, gêne, approbation), termine ta réponse par exactement UNE balise parmi : ${VALID_EMOTIONS.map((e) => `[STICKER:${e}]`).join(", ")}. Si un sticker n'apporte rien, n'ajoute aucune balise.`
+        ? `\n\nIMPORTANT : tu disposes d'un pack de stickers qui représentent ton expression faciale. Tu dois TERMINER CHAQUE réponse par exactement UNE balise parmi : ${VALID_EMOTIONS.map((e) => `[STICKER:${e}]`).join(", ")}. Choisis celle qui colle le mieux à ton émotion/ton du moment. N'oublie jamais la balise — elle est obligatoire à la fin de chaque message.`
         : "";
 
     const webInstruction = (WEB_SEARCH_ENABLED && TAVILY_API_KEY)

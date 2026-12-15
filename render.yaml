@@ -39,4 +39,4 @@ services:
       - key: STICKERS_ENABLED
         value: "true"
       - key: STICKER_PROBABILITY
-        value: "0.65"
+        value: "1"
