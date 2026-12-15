@@ -22,7 +22,7 @@ module.exports = {
 
     // --- Groq (cerveau IA, API compatible OpenAI) ---
     GROQ_API_KEY: process.env.GROQ_API_KEY,
-    GROQ_MODEL: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+    GROQ_MODEL: process.env.GROQ_MODEL || "openai/gpt-oss-20b",
     GROQ_VISION_MODEL: process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct",
     GROQ_MAX_TOKENS: parseInt(process.env.GROQ_MAX_TOKENS || "1200", 10),
 
