@@ -9,6 +9,11 @@ module.exports = {
     // Numéro WhatsApp du bot (format international, SANS le + et sans espaces)
     BOT_PHONE_NUMBER: process.env.BOT_PHONE_NUMBER || "22361872227",
 
+    // Identifiant @lid du bot (WhatsApp masque souvent le numéro). On le voit dans les
+    // logs quand on tague le bot : [debug] mentionedJids=["...@lid"]. Mets ici le nombre
+    // avant @lid. Laisse vide si ton bot n'est pas masqué.
+    BOT_LID: (process.env.BOT_LID || "").replace(/[^0-9]/g, ""),
+
     // --- Mode de connexion : QR code (par défaut) ou pairing code ---
     USE_QR_CODE: (process.env.USE_QR_CODE || "true").toLowerCase() === "true",
     QR_SECRET: process.env.QR_SECRET || null,

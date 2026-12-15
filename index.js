@@ -19,6 +19,7 @@ const {
     BOT_NAME,
     AUTH_FOLDER,
     BOT_PHONE_NUMBER,
+    BOT_LID,
     RESET_COMMAND,
     USE_QR_CODE,
     PUBLIC_URL,
@@ -257,7 +258,8 @@ async function handleMessage(sock, msg) {
     // Identifiants du bot : numéro ET lid (WhatsApp masque souvent en @lid).
     const userPart = (j) => String(j || "").split("@")[0].split(":")[0];
     const botNumber = userPart(sock.user?.id);
-    const botLid = userPart(sock.user?.lid);
+    // lid : auto-détecté si Baileys l'expose, sinon depuis la variable BOT_LID.
+    const botLid = userPart(sock.user?.lid) || BOT_LID || "";
     const isMentioned = mentionedJids.some((jid) => {
         const u = userPart(jid);
         return u === botNumber || (botLid && u === botLid);
