@@ -14,6 +14,18 @@ module.exports = {
     // avant @lid. Laisse vide si ton bot n'est pas masqué.
     BOT_LID: (process.env.BOT_LID || "").replace(/[^0-9]/g, ""),
 
+    // Numéro(s) ADMIN du bot = la/les personne(s) que le bot respecte (toi).
+    // Sans le +, séparés par des virgules. Le bot est déférent avec eux,
+    // arrogant (façon Homelander) avec tout le monde d'autre.
+    OWNER_NUMBERS: (process.env.OWNER_NUMBERS || process.env.OWNER_NUMBER || "33665384876")
+        .split(",").map((n) => n.replace(/[^0-9]/g, "")).filter(Boolean),
+    // Identifiant(s) @lid admin (si ton numéro est masqué en @lid).
+    OWNER_LIDS: (process.env.OWNER_LIDS || "")
+        .split(",").map((n) => n.replace(/[^0-9]/g, "")).filter(Boolean),
+
+    // Personnalité Homelander (true) ou assistant neutre (false).
+    HOMELANDER_MODE: (process.env.HOMELANDER_MODE || "true").toLowerCase() === "true",
+
     // --- Mode de connexion : QR code (par défaut) ou pairing code ---
     USE_QR_CODE: (process.env.USE_QR_CODE || "true").toLowerCase() === "true",
     QR_SECRET: process.env.QR_SECRET || null,
@@ -38,8 +50,19 @@ module.exports = {
     // Nombre de messages conservés dans l'historique courant par groupe
     HISTORY_LIMIT: parseInt(process.env.HISTORY_LIMIT || "30", 10),
 
-    // Dossier de la session WhatsApp (reste en local)
+    // Dossier de la session WhatsApp (repli local si Upstash indispo)
     AUTH_FOLDER: process.env.AUTH_FOLDER || "./auth_info",
+
+    // Session WhatsApp stockée dans Upstash (true) -> plus besoin de rescanner le QR
+    // après un redéploiement. Mettre false pour revenir au stockage local.
+    SESSION_IN_UPSTASH: (process.env.SESSION_IN_UPSTASH || "true").toLowerCase() === "true",
+    SESSION_KEY: process.env.SESSION_KEY || "baileys:session:vortex",
+
+    // Préfixe des commandes de groupe
+    PREFIX: process.env.PREFIX || "!",
+
+    // Logs détaillés ([debug]...). false = logs propres (défaut en prod).
+    DEBUG: (process.env.DEBUG || "false").toLowerCase() === "true",
 
     RESET_COMMAND: "!reset",
 };

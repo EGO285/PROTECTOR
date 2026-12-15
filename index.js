@@ -1,7 +1,5 @@
 require("dotenv").config();
 
-console.log("🔧🔧🔧 VORTEX BUILD DEBUG-v2 — si tu vois cette ligne, le nouveau code tourne bien 🔧🔧🔧");
-
 const {
     default: makeWASocket,
     useMultiFileAuthState,
@@ -17,18 +15,31 @@ const QRCode = require("qrcode");
 
 const {
     BOT_NAME,
+    CREATOR_NAME,
+    STUDIO_NAME,
     AUTH_FOLDER,
     BOT_PHONE_NUMBER,
     BOT_LID,
+    OWNER_NUMBERS,
+    OWNER_LIDS,
     RESET_COMMAND,
     USE_QR_CODE,
     PUBLIC_URL,
     ON_RENDER,
+    SESSION_IN_UPSTASH,
+    PREFIX,
+    DEBUG,
 } = require("./src/config");
 const { getHistory, addTurn, resetHistory } = require("./src/history");
 const { ajouterRegle, resetRegles, buildReglesContext } = require("./src/reglesMemoire");
 const { askAI, analyserImage } = require("./src/aiClient");
 const { pickStickerBuffer } = require("./src/stickerManager");
+const { useUpstashAuthState } = require("./src/upstashAuth");
+const { handleGroupCommand, userPart } = require("./src/groupCommands");
+const groupStore = require("./src/groupStore");
+
+// Logs détaillés seulement si DEBUG=true (sinon logs propres).
+const dbg = (...a) => { if (DEBUG) console.log(...a); };
 
 const logger = pino({ level: "warn" });
 
@@ -165,8 +176,20 @@ server.listen(PORT, "0.0.0.0", () => {
     }
 });
 
+let reconnectAttempts = 0;
+
 async function startBot() {
-    const { state, saveCreds } = await useMultiFileAuthState(AUTH_FOLDER);
+    // Session : Upstash (persistante entre redéploiements) ou dossier local.
+    let state, saveCreds, clearSession;
+    if (SESSION_IN_UPSTASH) {
+        ({ state, saveCreds, clearSession } = await useUpstashAuthState());
+        console.log("🔐 Session WhatsApp : stockée dans Upstash (pas de rescan au redéploiement).");
+    } else {
+        ({ state, saveCreds } = await useMultiFileAuthState(AUTH_FOLDER));
+        clearSession = async () => {};
+        console.log("🔐 Session WhatsApp : stockage local.");
+    }
+
     const { version } = await fetchLatestBaileysVersion();
 
     const sock = makeWASocket({
@@ -208,19 +231,56 @@ async function startBot() {
 
         if (connection === "close") {
             const statusCode = new Boom(lastDisconnect?.error)?.output?.statusCode;
-            const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-            console.log("[connexion] Fermée. Reconnexion :", shouldReconnect);
-            if (shouldReconnect) startBot();
+            const loggedOut = statusCode === DisconnectReason.loggedOut;
+
+            if (loggedOut) {
+                // Déconnexion définitive : on efface la session pour repartir proprement.
+                console.warn("[connexion] Déconnecté définitivement (logout). Nettoyage de la session.");
+                await clearSession();
+                reconnectAttempts = 0;
+                console.warn("➡️  Rescanne le QR pour relier le bot.");
+                startBot();
+                return;
+            }
+
+            // Reconnexion avec backoff progressif (plafonné à 30s).
+            reconnectAttempts++;
+            const delay = Math.min(30000, 1000 * Math.pow(2, Math.min(reconnectAttempts, 5)));
+            console.warn(`[connexion] Fermée (code ${statusCode}). Reconnexion dans ${Math.round(delay / 1000)}s (essai ${reconnectAttempts})...`);
+            setTimeout(() => startBot(), delay);
         } else if (connection === "open") {
+            reconnectAttempts = 0;
             console.log(`✅ [${BOT_NAME}] Connecté à WhatsApp avec succès !`);
-            currentQrBuffer = null; // plus utile une fois connecté
+            currentQrBuffer = null;
         }
     });
 
     sock.ev.on("creds.update", saveCreds);
 
+    // --- Bienvenue / au revoir des membres ---
+    sock.ev.on("group-participants.update", async (ev) => {
+        try {
+            const settings = await groupStore.getSettings(ev.id);
+            if (ev.action === "add" && settings.welcome) {
+                let meta = null; try { meta = await sock.groupMetadata(ev.id); } catch {}
+                const groupName = meta?.subject || "le groupe";
+                for (const jid of ev.participants) {
+                    const base = settings.welcomeText || "👋 Bienvenue @{user} dans {group} !";
+                    const txt = base.replace(/\{user\}/g, `@${userPart(jid)}`).replace(/\{group\}/g, groupName);
+                    await sock.sendMessage(ev.id, { text: txt, mentions: [jid] });
+                }
+            } else if (ev.action === "remove" && settings.goodbye) {
+                for (const jid of ev.participants) {
+                    const base = settings.goodbyeText || "👋 @{user} a quitté le groupe.";
+                    const txt = base.replace(/\{user\}/g, `@${userPart(jid)}`).replace(/\{group\}/g, "");
+                    await sock.sendMessage(ev.id, { text: txt, mentions: [jid] });
+                }
+            }
+        } catch (e) { dbg("[welcome/goodbye]", e.message); }
+    });
+
     sock.ev.on("messages.upsert", async ({ messages, type }) => {
-        console.log(`[debug] messages.upsert reçu — type=${type}, nombre=${messages.length}`);
+        dbg(`[debug] messages.upsert — type=${type}, nombre=${messages.length}`);
         if (type !== "notify") return;
 
         for (const msg of messages) {
@@ -235,94 +295,134 @@ async function startBot() {
     return sock;
 }
 
+const LINK_REGEX = /(https?:\/\/|chat\.whatsapp\.com\/|wa\.me\/|t\.me\/|\b[a-z0-9-]+\.(com|net|org|io|xyz|me|fr|ml|tk|gg|ru)\b)/i;
+
+function buildMenu() {
+    return (
+`╔═══════════════════════╗
+   🤖 *${BOT_NAME}* — menu
+╚═══════════════════════╝
+
+Tague-moi (@) et je réponds. Ce que je sais faire :
+
+💬 *Discuter* — pose-moi n'importe quelle question.
+🌐 *Recherche web* — infos récentes avec sources.
+🖼️ *Lire une image* — tague-moi sur une image.
+⚔️ *Arbitrer les duels RP* — envoie une image des règles avec « retiens ces règles », puis décris un duel.
+😎 *Stickers* — une expression à chaque message.
+
+*Commandes générales :*
+• \`${PREFIX}menu\` — ce menu
+• \`${PREFIX}reset\` — efface l'historique de discussion
+• \`${PREFIX}resetregles\` — efface les règles RP
+
+*Gestion de groupe :*
+• \`${PREFIX}grouphelp\` — toutes les commandes admin (kick, mute, tagall, antilink, warn...)
+
+_${BOT_NAME} — un produit de ${STUDIO_NAME}, par ${CREATOR_NAME}._`
+    );
+}
+
 async function handleMessage(sock, msg) {
     if (!msg.message) return;
     if (msg.key.fromMe) return;
 
     const chatId = msg.key.remoteJid;
     if (!chatId) return;
-
-    console.log(`[debug] Message reçu dans ${chatId} — groupe: ${isGroupJid(chatId)}`);
-
-    // Le bot ne répond QUE dans les groupes — tout message privé est ignoré
-    if (!isGroupJid(chatId)) return;
+    const isGroup = isGroupJid(chatId);
 
     const text = (await extractText(msg)).trim();
-
-    // --- Le bot ne répond que s'il est explicitement tagué (@) ---
     const contextInfo =
         msg.message.extendedTextMessage?.contextInfo ||
         msg.message.imageMessage?.contextInfo ||
         msg.message.videoMessage?.contextInfo;
     const mentionedJids = contextInfo?.mentionedJid || [];
-    // Identifiants du bot : numéro ET lid (WhatsApp masque souvent en @lid).
-    const userPart = (j) => String(j || "").split("@")[0].split(":")[0];
+    const senderJid = msg.key.participant || msg.key.remoteJid;
+
+    dbg(`[debug] msg dans ${chatId} groupe=${isGroup} text="${text.slice(0, 60)}"`);
+
+    // ===== ANTI-LIEN (groupes) =====
+    if (isGroup && text && LINK_REGEX.test(text)) {
+        try {
+            const settings = await groupStore.getSettings(chatId);
+            if (settings.antilink) {
+                const meta = await sock.groupMetadata(chatId).catch(() => null);
+                const isAdm = (j) => meta && meta.participants.some((p) => userPart(p.id) === userPart(j) && p.admin);
+                const senderAdmin = isAdm(senderJid);
+                const botAdmin = isAdm(sock.user?.id) || isAdm(sock.user?.lid);
+                if (!senderAdmin && botAdmin) {
+                    try { await sock.sendMessage(chatId, { delete: { remoteJid: chatId, fromMe: false, id: msg.key.id, participant: senderJid } }); } catch {}
+                    await sock.sendMessage(chatId, { text: `🔗 @${userPart(senderJid)} les liens sont interdits ici.`, mentions: [senderJid] });
+                    return;
+                }
+            }
+        } catch (e) { dbg("[antilink]", e.message); }
+    }
+
+    // ===== COMMANDES (préfixe) — sans avoir à taguer le bot =====
+    if (text.startsWith(PREFIX)) {
+        const low = text.slice(PREFIX.length).trim().toLowerCase();
+        if (low.startsWith("resetregles")) {
+            await resetRegles(chatId);
+            return sock.sendMessage(chatId, { text: "🗑️ Règles de RP mémorisées effacées." }, { quoted: msg });
+        }
+        if (low.startsWith("reset") && !low.startsWith("resetwarn")) {
+            await resetHistory(chatId);
+            return sock.sendMessage(chatId, { text: "🔄 Historique de discussion réinitialisé." }, { quoted: msg });
+        }
+        if (low.startsWith("menu") || low.startsWith("help")) {
+            return sock.sendMessage(chatId, { text: buildMenu() }, { quoted: msg });
+        }
+        if (low.startsWith("whoami")) {
+            const su = userPart(senderJid);
+            const sameNum = (a, b) => { a = String(a); b = String(b); return a === b || a.replace(/^(\d{2})0/, "$1") === b.replace(/^(\d{2})0/, "$1"); };
+            const owner = OWNER_NUMBERS.some((n) => sameNum(n, su)) || OWNER_LIDS.includes(su);
+            return sock.sendMessage(chatId, { text:
+                `🪪 Identifiant vu par le bot : *${su}*\n🆔 JID : ${senderJid}\n👑 Reconnu comme admin : ${owner ? "oui ✅" : "non ❌"}\n\n${owner ? "" : "_Pour que je te respecte : mets ce numéro/identifiant dans OWNER_NUMBERS ou OWNER_LIDS._"}` }, { quoted: msg });
+        }
+        const handled = await handleGroupCommand({ sock, msg, chatId, text, isGroup, senderJid, mentionedJids, contextInfo });
+        if (handled) return;
+        return; // commande inconnue : on ignore (évite que l'IA réponde à "!xyz")
+    }
+
+    // ===== IA : uniquement en groupe, et seulement si tagué / réponse au bot =====
+    if (!isGroup) return;
+
     const botNumber = userPart(sock.user?.id);
-    // lid : auto-détecté si Baileys l'expose, sinon depuis la variable BOT_LID.
     const botLid = userPart(sock.user?.lid) || BOT_LID || "";
     const isMentioned = mentionedJids.some((jid) => {
         const u = userPart(jid);
         return u === botNumber || (botLid && u === botLid);
     });
-    // On répond aussi quand quelqu'un RÉPOND à un message du bot.
-    const quotedParticipant = userPart(contextInfo?.participant);
-    const isReplyToBot = quotedParticipant &&
-        (quotedParticipant === botNumber || (botLid && quotedParticipant === botLid));
-    const triggered = isMentioned || isReplyToBot;
+    const qp = userPart(contextInfo?.participant);
+    const isReplyToBot = qp && (qp === botNumber || (botLid && qp === botLid));
+    if (!isMentioned && !isReplyToBot) return;
 
-    console.log(`[debug] botNumber=${botNumber} botLid=${botLid} mentionedJids=${JSON.stringify(mentionedJids)} isMentioned=${isMentioned} isReplyToBot=${isReplyToBot}`);
+    // Est-ce le numéro admin (celui que le bot respecte) ?
+    const su = userPart(senderJid);
+    const sameNum = (a, b) => { a = String(a); b = String(b); return a === b || a.replace(/^(\d{2})0/, "$1") === b.replace(/^(\d{2})0/, "$1"); };
+    const isOwner = OWNER_NUMBERS.some((n) => sameNum(n, su)) || OWNER_LIDS.includes(su);
 
-    if (!triggered) return;
-
-    console.log("[debug] Mention détectée, traitement du message en cours...");
-
-    const senderJid = msg.key.participant || msg.key.remoteJid;
-    const senderNumber = senderJid.split("@")[0].split(":")[0];
-
-    // Texte nettoyé des mentions "@numéro"
     const cleanText = text.replace(/@\d+/g, "").trim();
-
-    // --- Commande de reset ---
-    if (cleanText.toLowerCase().startsWith(RESET_COMMAND)) {
-        await resetHistory(chatId);
-        return sock.sendMessage(chatId, { text: "🔄 Historique de discussion réinitialisé pour ce groupe." }, { quoted: msg });
-    }
-    if (cleanText.toLowerCase().startsWith("!resetregles")) {
-        await resetRegles(chatId);
-        return sock.sendMessage(chatId, { text: "🗑️ Règles de RP mémorisées pour ce groupe effacées." }, { quoted: msg });
-    }
-
     await sock.sendPresenceUpdate("composing", chatId);
 
-    // --- Cas 1 : une image accompagne le message, ou le message répond à une image ---
+    // --- Image (analyse ou mémorisation de règles RP) ---
     const quoted = contextInfo?.quotedMessage;
     const imageMessage = msg.message.imageMessage || quoted?.imageMessage;
-
     if (imageMessage) {
         try {
-            const fakeMsg = msg.message.imageMessage
-                ? msg
-                : { key: contextInfo, message: quoted };
-
+            const fakeMsg = msg.message.imageMessage ? msg : { key: contextInfo, message: quoted };
             const buffer = await downloadMediaMessage(fakeMsg, "buffer", {});
             const base64Data = buffer.toString("base64");
             const mediaType = imageMessage.mimetype || "image/jpeg";
-
             const veutMemoriser = estIntentionMemorisation(cleanText || "");
-
             const instruction = veutMemoriser
                 ? `Un membre du groupe te transmet cette image et veut que tu mémorises les règles de RP qu'elle contient (consigne donnée : "${cleanText || "(aucune consigne précise)"}"). Analyse l'image et rédige un résumé clair et structuré des règles (système de points de vie, dégâts, capacités, contraintes, etc.) que tu pourras réutiliser plus tard pour arbitrer des duels. Réponds uniquement avec ce résumé structuré.`
                 : `Un membre du groupe te tague sur cette image avec ce message : "${cleanText || "(aucun message)"}". Réponds naturellement à sa demande à propos de cette image.`;
-
-            const analyse = await analyserImage(base64Data, mediaType, instruction);
-
+            const analyse = await analyserImage(base64Data, mediaType, instruction, isOwner);
             if (veutMemoriser) {
                 await ajouterRegle(chatId, analyse);
-                await sock.sendMessage(
-                    chatId,
-                    { text: `📋 Règles enregistrées ! Voici ce que j'ai retenu :\n\n${analyse}\n\n_Je m'en servirai pour arbitrer les duels de ce groupe._` },
-                    { quoted: msg }
-                );
+                await sock.sendMessage(chatId, { text: `📋 Règles enregistrées ! Voici ce que j'ai retenu :\n\n${analyse}\n\n_Je m'en servirai pour arbitrer les duels de ce groupe._` }, { quoted: msg });
             } else {
                 await sock.sendMessage(chatId, { text: analyse }, { quoted: msg });
             }
@@ -330,38 +430,24 @@ async function handleMessage(sock, msg) {
             console.error("[image] Erreur d'analyse:", err);
             await sock.sendMessage(chatId, { text: "❌ Je n'ai pas réussi à analyser cette image, réessaie." }, { quoted: msg });
         }
-
         await sock.sendPresenceUpdate("paused", chatId);
         return;
     }
 
-    // --- Cas 2 : message texte normal ---
-    if (!cleanText) {
-        console.log("[debug] Texte vide après nettoyage des mentions, on ignore.");
-        await sock.sendPresenceUpdate("paused", chatId);
-        return;
-    }
-
-    console.log(`[debug] Appel à Claude avec le texte : "${cleanText}"`);
+    // --- Texte ---
+    if (!cleanText) { await sock.sendPresenceUpdate("paused", chatId); return; }
 
     const history = await getHistory(chatId);
     const messages = [...history, { role: "user", content: cleanText }];
     const reglesContext = await buildReglesContext(chatId);
-
-    const { text: reply, emotion } = await askAI(messages, reglesContext);
-
-    console.log(`[debug] Réponse de Claude reçue (${reply.length} caractères), envoi en cours...`);
+    const { text: reply, emotion } = await askAI(messages, reglesContext, isOwner);
 
     await addTurn(chatId, "user", cleanText);
     await addTurn(chatId, "assistant", reply);
-
     await sock.sendMessage(chatId, { text: reply }, { quoted: msg });
 
     const stickerBuffer = pickStickerBuffer(emotion, chatId);
-    if (stickerBuffer) {
-        await sock.sendMessage(chatId, { sticker: stickerBuffer });
-    }
-    console.log("[debug] Message envoyé avec succès.");
+    if (stickerBuffer) await sock.sendMessage(chatId, { sticker: stickerBuffer });
     await sock.sendPresenceUpdate("paused", chatId);
 }
 

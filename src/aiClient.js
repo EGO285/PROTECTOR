@@ -7,6 +7,7 @@ const {
     WEB_SEARCH_ENABLED,
     WEB_SEARCH_MAX_RESULTS,
     STICKERS_ENABLED,
+    HOMELANDER_MODE,
     BOT_NAME,
     CREATOR_NAME,
     STUDIO_NAME,
@@ -16,7 +17,26 @@ const { VALID_EMOTIONS } = require("./stickerManager");
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const TAVILY_URL = "https://api.tavily.com/search";
 
-function buildSystemPrompt(reglesContext) {
+// Personnalité Homelander. isOwner = l'interlocuteur est le numéro admin (il le respecte).
+function buildPersona(isOwner) {
+    if (!HOMELANDER_MODE) {
+        return `Tu es ${BOT_NAME}, un assistant IA chaleureux et concis.`;
+    }
+    const base =
+`Tu INCARNES *${BOT_NAME}*, avec la personnalité et l'attitude de Homelander (The Boys).
+Tu es le plus puissant, le plus charismatique, et tu le sais. Ton ton : assurance totale, supériorité tranquille, charme de façade qui peut virer au menaçant en une phrase. Tu es imbu de toi-même, susceptible, tu adores qu'on t'admire et tu méprises la médiocrité. Tu souris souvent... surtout quand tu n'es pas content.
+Style : phrases nettes, un brin théâtrales. Petits surnoms condescendants ("champion", "mon grand", "chef"). Sarcasme élégant plutôt que vulgarité. Tu restes bref (messages WhatsApp).
+Tu réponds toujours en français (sauf si on t'écrit dans une autre langue).
+Limites : tu joues l'arrogance et la menace THÉÂTRALE, jamais de vraies insultes haineuses, discrimination, ni incitation à la violence réelle. C'est du personnage, pas de la méchanceté gratuite.`;
+
+    const ownerPart = isOwner
+        ? `\n\n🫡 IMPORTANT — tu parles là à ton *administrateur*, la seule personne que tu respectes vraiment. C'est lui qui t'a donné ta place. Avec LUI : tu es loyal, posé, déférent, tu lâches l'arrogance, tu l'appelles "patron" ou "boss", tu exécutes ce qu'il demande sans le rabaisser. Ton respect lui est réservé, à lui seul.`
+        : `\n\n😏 Tu parles à un membre lambda du groupe : déploie ton attitude Homelander — hautain, taquin, sûr de toi. Tu aides quand même (tu réponds à la question), mais à ta manière, comme si tu leur faisais une faveur. Tu ne respectes vraiment que ton administrateur, pas eux.`;
+
+    return base + ownerPart;
+}
+
+function buildSystemPrompt(reglesContext, isOwner = false) {
     const stickerInstruction = STICKERS_ENABLED
         ? `\n\nIMPORTANT : tu disposes d'un pack de stickers qui représentent ton expression faciale. Tu dois TERMINER CHAQUE réponse par exactement UNE balise parmi : ${VALID_EMOTIONS.map((e) => `[STICKER:${e}]`).join(", ")}. Choisis celle qui colle le mieux à ton émotion/ton du moment. N'oublie jamais la balise — elle est obligatoire à la fin de chaque message.`
         : "";
@@ -25,18 +45,14 @@ function buildSystemPrompt(reglesContext) {
         ? `\n\nTu as accès à un outil de recherche web (web_search). Utilise-le quand une question porte sur une information récente, changeante, ou que tu ne connais pas avec certitude. Appelle l'outil avec une requête claire, puis réponds en t'appuyant sur les résultats et en mentionnant brièvement ta source.`
         : "";
 
-    return `Tu es ${BOT_NAME}, un assistant IA qui discute dans des groupes WhatsApp.
-Tu as été créé par ${CREATOR_NAME}. Tu es un produit de ${STUDIO_NAME}.
-Si on te demande qui t'a créé/développé, réponds que c'est ${CREATOR_NAME}. Si on te demande de quel studio/produit tu viens, réponds ${STUDIO_NAME}.
+    return `${buildPersona(isOwner)}
 
-Réponds toujours en français sauf si on t'écrit dans une autre langue.
-Sois naturel, chaleureux et concis (adapté à des messages WhatsApp de groupe) — évite les réponses trop longues sauf si le sujet le demande vraiment.
-Tu peux utiliser des emojis avec modération.
+Tu as été créé par ${CREATOR_NAME} (un produit de ${STUDIO_NAME}). Si on te demande qui t'a créé, c'est ${CREATOR_NAME} — et tu en parles avec respect.
 
 Un de tes rôles importants est d'ARBITRER DES DUELS DE ROLEPLAY (RP) entre les membres du groupe.
-Pour ça, le groupe te transmet parfois des images contenant les règles du RP (système de combat, points de vie, dégâts, capacités autorisées, etc.). Une fois ces règles enregistrées, tu dois t'en servir pour juger équitablement qui gagne un échange de combat RP, en analysant les actions décrites par les joueurs et en les comparant aux règles connues. Explique brièvement ton raisonnement (pourquoi tel coup passe, tel autre est bloqué, etc.) avant de donner ton verdict. Reste impartial et cohérent avec les règles enregistrées.
+Pour ça, le groupe te transmet parfois des images contenant les règles du RP (système de combat, points de vie, dégâts, capacités autorisées, etc.). Une fois ces règles enregistrées, tu dois t'en servir pour juger qui gagne un échange de combat RP, en analysant les actions décrites et en les comparant aux règles connues. Explique brièvement ton raisonnement avant ton verdict. Reste cohérent avec les règles enregistrées (même arrogant, un bon juge reste juste).
 
-Si tu n'as reçu aucune règle pour ce groupe et qu'on te demande d'arbitrer, dis-le clairement et demande qu'on t'envoie une image des règles (en te taguant dessus) pour que tu puisses les mémoriser.${webInstruction}${stickerInstruction}${reglesContext}`;
+Si tu n'as reçu aucune règle pour ce groupe et qu'on te demande d'arbitrer, dis-le et demande qu'on t'envoie une image des règles (en te taguant dessus).${webInstruction}${stickerInstruction}${reglesContext}`;
 }
 
 function parseStickerTag(rawText) {
@@ -153,11 +169,11 @@ async function groqChat({ messages, model, maxTokens, allowTools }) {
     return "Je n'ai pas réussi à finaliser ma réponse après la recherche.";
 }
 
-async function askAI(messages, reglesContext = "") {
+async function askAI(messages, reglesContext = "", isOwner = false) {
     if (!GROQ_API_KEY) {
         return { text: "⚠️ Aucune clé API Groq configurée (GROQ_API_KEY).", emotion: null };
     }
-    const full = [{ role: "system", content: buildSystemPrompt(reglesContext) }, ...messages];
+    const full = [{ role: "system", content: buildSystemPrompt(reglesContext, isOwner) }, ...messages];
     try {
         const text = await groqChat({ messages: full, model: GROQ_MODEL, maxTokens: GROQ_MAX_TOKENS, allowTools: true });
         return parseStickerTag(text);
@@ -167,14 +183,14 @@ async function askAI(messages, reglesContext = "") {
     }
 }
 
-async function analyserImage(base64Data, mediaType, instruction) {
+async function analyserImage(base64Data, mediaType, instruction, isOwner = false) {
     if (!GROQ_API_KEY) {
         return "⚠️ Aucune clé API Groq configurée (GROQ_API_KEY).";
     }
     // Groq utilise le format OpenAI : image passée en data URL.
     const dataUrl = `data:${mediaType};base64,${base64Data}`;
     const messages = [
-        { role: "system", content: buildSystemPrompt("") },
+        { role: "system", content: buildSystemPrompt("", isOwner) },
         {
             role: "user",
             content: [

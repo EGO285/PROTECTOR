@@ -16,6 +16,12 @@ services:
         value: "22361872227"
       - key: BOT_LID
         value: "175059293450338"
+      - key: OWNER_NUMBERS
+        value: "33665384876"
+      - key: OWNER_LIDS
+        sync: false
+      - key: HOMELANDER_MODE
+        value: "true"
       - key: USE_QR_CODE
         value: "true"
       - key: QR_SECRET
@@ -32,6 +38,12 @@ services:
         value: "true"
       - key: HISTORY_LIMIT
         value: "30"
+      - key: SESSION_IN_UPSTASH
+        value: "true"
+      - key: PREFIX
+        value: "!"
+      - key: DEBUG
+        value: "false"
       - key: UPSTASH_REDIS_REST_URL
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN
